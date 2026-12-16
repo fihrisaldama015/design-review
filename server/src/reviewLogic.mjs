@@ -5,8 +5,9 @@ export const CHOICES = ["follow-figma", "keep-deprecated", "keep"];
 export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // The items that need a reviewer's answer: a removal (code has it, Figma does not) and a "draft-changed" item (the look of a
-// component differs from its draft: from Figma, or from a request made by hand). Everything else is a note or a safe addition.
-export const needsAnswer = (i) => String(i?.kind ?? "").startsWith("removed") || i?.kind === "draft-changed";
+// component differs from its draft: from Figma, or from a request made by hand) and an "own-component" item (a shared component that has
+// no Figma counterpart: approve it for Figma, keep it as our own, or replace it). Everything else is a note or a safe addition.
+export const needsAnswer = (i) => String(i?.kind ?? "").startsWith("removed") || i?.kind === "draft-changed" || i?.kind === "own-component";
 const askable = (d) => d.items.filter(needsAnswer);
 // "code-only": a prop only the code has and that is not about the look. No decision, listed in the designer notes.
 const codeOnly = (d) => d.items.filter((i) => i.kind === "code-only");
