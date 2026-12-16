@@ -4,10 +4,13 @@
 export const CHOICES = ["follow-figma", "keep-deprecated", "keep"];
 export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-const removals = (d) => d.items.filter((i) => i.kind.startsWith("removed"));
+// The items that need a reviewer's answer: a removal (code has it, Figma does not) and a "draft-changed" item (the look of a
+// component differs from its draft: from Figma, or from a request made by hand). Everything else is a note or a safe addition.
+export const needsAnswer = (i) => String(i?.kind ?? "").startsWith("removed") || i?.kind === "draft-changed";
+const askable = (d) => d.items.filter(needsAnswer);
 // "code-only": a prop only the code has and that is not about the look. No decision, listed in the designer notes.
 const codeOnly = (d) => d.items.filter((i) => i.kind === "code-only");
-const unanswered = (d) => removals(d).filter((i) => !d.answers?.[i.id]).map((i) => i.id);
+const unanswered = (d) => askable(d).filter((i) => !d.answers?.[i.id]).map((i) => i.id);
 export const statusOf = (d) => (d.status === "applied" ? "applied" : unanswered(d).length ? "pending" : "answered");
 // The audit entries of the current Figma cycle: after the last "published..." or "Figma changed..." entry ("republished" is not a marker).
 export function currentCycleAudit(audit) {
@@ -17,20 +20,20 @@ export function currentCycleAudit(audit) {
   return a.slice(at + 1);
 }
 const decisions = (d) => currentCycleAudit(d.audit).filter((a) => a.action === "decided");
-const answeredIds = (d) => removals(d).filter((i) => d.answers?.[i.id]).map((i) => i.id);
+const answeredIds = (d) => askable(d).filter((i) => d.answers?.[i.id]).map((i) => i.id);
 function lastDecision(d) {
   const a = decisions(d).at(-1);
   return a ? { by: a.by, at: a.at, ...(a.note ? { note: a.note } : {}) } : null;
 }
 function deadline(d) {
-  const dates = removals(d).filter((i) => d.answers?.[i.id] === "keep-deprecated").map((i) => d.migrateBy?.[i.id]).filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
+  const dates = askable(d).filter((i) => d.answers?.[i.id] === "keep-deprecated").map((i) => d.migrateBy?.[i.id]).filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
   return dates[0] ?? null;
 }
 function usageCount(d) {
   const by = d.usage?.byItem;
-  return by && typeof by === "object" ? removals(d).reduce((n, i) => n + (Number(by[i.id]?.count) || 0), 0) : null;
+  return by && typeof by === "object" ? askable(d).reduce((n, i) => n + (Number(by[i.id]?.count) || 0), 0) : null;
 }
-export const summary = (d) => ({ slug: slug(d.component), component: d.component, status: d.status, removals: removals(d).length, unanswered: unanswered(d).length, additions: d.items.length - removals(d).length - codeOnly(d).length, codeOnly: codeOnly(d).length, figmaNode: d.figmaNode, readAt: d.readAt, updatedAt: d.updatedAt, version: d.version,
+export const summary = (d) => ({ slug: slug(d.component), component: d.component, status: d.status, removals: askable(d).length, unanswered: unanswered(d).length, additions: d.items.length - askable(d).length - codeOnly(d).length, codeOnly: codeOnly(d).length, figmaNode: d.figmaNode, readAt: d.readAt, updatedAt: d.updatedAt, version: d.version,
   jsxName: d.jsxName ?? null, answered: answeredIds(d).length, choices: [...new Set(answeredIds(d).map((id) => d.answers?.[id]))].sort(), lastDecision: lastDecision(d), deadline: deadline(d), usageCount: usageCount(d) });
 
 const fail = (status, error, extra = {}) => ({ ok: false, status, error, ...extra });
@@ -70,9 +73,9 @@ export function decide(doc, { answers, migrateBy = {}, version, by, note } = {},
   if (text.length > NOTE_MAX) return fail(400, `note must be at most ${NOTE_MAX} characters.`);
   if (doc.status === "applied") return fail(409, "This review was already applied.", { current: doc });
   if (version !== doc.version) return fail(409, "Someone else changed this review. Reload and check before saving.", { current: doc });
-  const valid = new Set(removals(doc).map((i) => i.id));
+  const valid = new Set(askable(doc).map((i) => i.id));
   for (const [id, choice] of Object.entries(answers)) {
-    if (!valid.has(id)) return fail(400, `Unknown item "${id}": only removals need an answer.`);
+    if (!valid.has(id)) return fail(400, `Unknown item "${id}": only removals and draft changes need an answer.`);
     if (choice !== null && !CHOICES.includes(choice)) return fail(400, `Choice for "${id}" must be one of ${CHOICES.join(", ")}.`);
     if (choice === "keep-deprecated" && !DATE.test(String(migrateBy?.[id] ?? ""))) return fail(400, `Choose a migrate-by date for "${id}".`);
   }

@@ -322,3 +322,31 @@ test("history entries carry event and lines and keep the old fields", async () =
   assert.equal(published.kind, "published");
   assert.deepEqual(published.lines, []);
 });
+
+test("a draft-changed item needs an answer like a removal (follow-figma, keep, keep-deprecated with a date)", async () => {
+  const p = await makeProject();
+  const { token } = await makeTool(p);
+  const rev = await makeMember(p);
+  const id = "draft-changed:look";
+  const body = pub({ component: "Drawer", sourceHash: "d1", figmaNode: null, items: [{ id, kind: "draft-changed", prop: "look", source: "manual" }] });
+  const res = await put(p, token, body, "drawer");
+  assert.equal(res.status, 201);
+  assert.equal(res.body.status, "pending");
+  const dec = (answers, migrateBy, version = 1) => request(app).post(url(p, "drawer", "/decision")).set(sess(rev)).send({ version, answers, migrateBy });
+  assert.equal((await dec({ [id]: "keep-deprecated" })).status, 400); // needs a date
+  const ok = await dec({ [id]: "follow-figma" });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.status, "answered");
+  assert.equal(ok.body.answers[id], "follow-figma");
+  const list = await request(app).get(`/api/v1/projects/${p.key}/reviews`).set(sess(rev));
+  assert.equal(list.body.reviews[0].unanswered, 0);
+});
+
+test("an added-prop item still cannot be answered", async () => {
+  const p = await makeProject();
+  const { token } = await makeTool(p);
+  const rev = await makeMember(p);
+  await put(p, token);
+  const res = await request(app).post(url(p, "select", "/decision")).set(sess(rev)).send({ version: 1, answers: { "added-prop:size": "keep" } });
+  assert.equal(res.status, 400);
+});
