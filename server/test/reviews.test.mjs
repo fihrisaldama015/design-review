@@ -350,3 +350,18 @@ test("an added-prop item still cannot be answered", async () => {
   const res = await request(app).post(url(p, "select", "/decision")).set(sess(rev)).send({ version: 1, answers: { "added-prop:size": "keep" } });
   assert.equal(res.status, 400);
 });
+
+test("an own-component item (no Figma counterpart) needs an answer: approve, keep, or replace by a date", async () => {
+  const p = await makeProject();
+  const { token } = await makeTool(p);
+  const rev = await makeMember(p);
+  const id = "own-component:component";
+  const res = await put(p, token, pub({ component: "Wizard Header", sourceHash: "o1", figmaNode: null, items: [{ id, kind: "own-component", prop: "component", source: "own" }] }), "wizard-header");
+  assert.equal(res.status, 201);
+  assert.equal(res.body.status, "pending");
+  const dec = (answers, migrateBy) => request(app).post(url(p, "wizard-header", "/decision")).set(sess(rev)).send({ version: 1, answers, migrateBy });
+  assert.equal((await dec({ [id]: "keep-deprecated" })).status, 400); // replacing it needs a date
+  const ok = await dec({ [id]: "keep" });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.status, "answered");
+});
