@@ -7,6 +7,7 @@ const EVENTS = {
   "republished (same Figma state, answers kept)": "Synced again, nothing changed",
   decided: "Decision saved",
   applied: "Applied in the code",
+  deleted: "Review deleted",
 };
 const CHOICES = {
   "follow-figma": "Remove it, to match Figma",
@@ -48,6 +49,7 @@ export function eventKind(action) {
   if (typeof action !== "string") return "other";
   if (action === "decided") return "decided";
   if (action === "applied") return "applied";
+  if (action === "deleted") return "deleted";
   if (action.startsWith("Figma changed")) return "reopened";
   if (action.startsWith("republished")) return "synced";
   if (action.startsWith("published")) return "published";

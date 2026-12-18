@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BadgeCheck, CheckCircle2, History as HistoryIcon, Info, RefreshCw, RotateCw, Upload } from "lucide-react";
+import { BadgeCheck, CheckCircle2, History as HistoryIcon, Info, RefreshCw, RotateCw, Trash2, Upload } from "lucide-react";
 import { Alert } from "components/alert";
 import { Card } from "components/card";
 import { EmptyState } from "components/empty-state";
@@ -17,11 +17,12 @@ const KIND = {
   synced: { Icon: RotateCw, tone: "text-caption", strong: false },
   decided: { Icon: CheckCircle2, tone: "text-success", strong: true },
   applied: { Icon: BadgeCheck, tone: "text-primary", strong: true },
+  deleted: { Icon: Trash2, tone: "text-caption", strong: false },
   other: { Icon: Info, tone: "text-caption", strong: false },
 };
 
 // Who did it, in words a designer or product owner knows: the tool's entries are the Figma sync, or the developer when applied.
-const actor = (h) => (h.by === "tool" ? (h.kind === "applied" ? "Developer" : "Figma sync") : h.by || "Someone");
+const actor = (h) => (h.by === "tool" ? (h.kind === "applied" || h.kind === "deleted" ? "Developer" : "Figma sync") : h.by || "Someone");
 
 /** Everything that happened to this project's reviews, newest first. */
 export function History({ project }) {

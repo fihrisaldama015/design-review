@@ -111,7 +111,7 @@ export function projectsRouter(env) {
     const rows = await Project.find(filter).sort({ key: 1 });
     // One aggregate for every listed project: counts of reviews per status.
     const grouped = await Review.aggregate([
-      { $match: { projectId: { $in: rows.map((p) => p._id) } } },
+      { $match: { projectId: { $in: rows.map((p) => p._id) }, deleted: null } }, // deleted reviews stay only for the history
       { $group: { _id: { projectId: "$projectId", status: "$status" }, n: { $sum: 1 } } },
     ]);
     const counts = new Map(rows.map((p) => [String(p._id), { pending: 0, answered: 0, applied: 0 }]));
@@ -174,7 +174,7 @@ export function projectsRouter(env) {
       Token.countDocuments({ ...base, revokedAt: null }),
       Token.countDocuments({ ...base, revokedAt: null, lastUsedAt: { $ne: null } }),
       Membership.countDocuments({ projectId: req.project._id }),
-      Review.countDocuments({ projectId: req.project._id }),
+      Review.countDocuments({ projectId: req.project._id, deleted: null }),
     ]);
     res.json({ activeTokens, usedTokens, members, reviews });
   }));

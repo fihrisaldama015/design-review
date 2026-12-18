@@ -2,7 +2,7 @@ import { Router } from "express";
 import { HttpError, canUseProject } from "../auth.mjs";
 import { Review } from "../models.mjs";
 import { eventLabel, changeLines, eventKind } from "../eventLabels.mjs";
-import { decide, markApplied, publish, slug as slugOf, summary } from "../reviewLogic.mjs";
+import { decide, markApplied, publish, remove, slug as slugOf, summary } from "../reviewLogic.mjs";
 import { loadProject } from "./projects.mjs";
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -30,7 +30,7 @@ export function reviewsRouter(env) {
   const find = async (req, slug) => clean(await Review.findOne({ projectId: req.project._id, slug }).lean());
   const mustExist = async (req) => {
     const doc = await find(req, req.params.slug);
-    if (!doc) throw new HttpError(404, "No such review.");
+    if (!doc || doc.deleted) throw new HttpError(404, "No such review."); // a deleted review stays only for the history
     return doc;
   };
   const onlyTool = (req, what) => {
@@ -69,7 +69,7 @@ export function reviewsRouter(env) {
 
   r.get("/projects/:project/reviews", wrap(async (req, res) => {
     const rows = await Review.find(
-      { projectId: req.project._id },
+      { projectId: req.project._id, deleted: null }, // null also matches reviews that never had the field
       { component: 1, jsxName: 1, status: 1, items: 1, answers: 1, migrateBy: 1, neededBy: 1, audit: 1, usage: 1, figmaNode: 1, readAt: 1, updatedAt: 1, version: 1 },
     ).lean();
     const reviews = rows.map((x) => summary(clean(x))).sort((a, b) => a.slug.localeCompare(b.slug));
@@ -116,6 +116,17 @@ export function reviewsRouter(env) {
     if (prev.status === "applied") return res.status(409).json({ error: "This review was already applied.", current: prev });
     if (prev.status === "pending") return res.status(409).json({ error: "The reviewers have not answered every removal yet.", current: prev });
     const result = markApplied(prev, new Date().toISOString());
+    await save(req, res, prev, result.doc, 200);
+  }));
+
+  // Deletes a review (soft, see reviewLogic remove): the project token, or an admin. The history keeps it.
+  r.delete("/projects/:project/reviews/:slug", wrap(async (req, res) => {
+    const admin = req.auth.kind === "user" && req.auth.user.role === "admin";
+    if (req.auth.kind !== "tool" && !admin) throw new HttpError(403, "Only the project token or an admin can delete a review.");
+    const prev = await mustExist(req);
+    const by = req.auth.kind === "tool" ? "tool" : String(req.auth.user.name || req.auth.user.email).slice(0, 80);
+    const result = remove(prev, { by, note: req.body?.note }, new Date().toISOString());
+    if (reply(res, result)) return;
     await save(req, res, prev, result.doc, 200);
   }));
 

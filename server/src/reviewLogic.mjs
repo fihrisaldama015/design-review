@@ -67,11 +67,12 @@ export function publish(prev, body, at) {
     usageHistory = [...usageHistory, { at: b.usage.at ?? at, counts }].slice(-HISTORY_MAX);
   }
   let next;
-  if (prev && prev.sourceHash === b.sourceHash && prev.status !== "applied") {
+  if (prev && prev.sourceHash === b.sourceHash && prev.status !== "applied" && !prev.deleted) {
     next = { ...prev, ...base, usageHistory, updatedAt: at, audit: [...prev.audit, { at, by: "tool", action: "republished (same Figma state, answers kept)" }] };
   } else {
-    const why = !prev ? "published" : prev.status === "applied" ? "published (new cycle)" : "Figma changed: earlier answers dropped";
-    next = { ...base, answers: {}, migrateBy: {}, neededBy: {}, status: "pending", version: (prev?.version ?? 0) + 1, createdAt: prev?.createdAt ?? at, updatedAt: at, usageHistory, audit: [...(prev?.audit ?? []), { at, by: "tool", action: why }] };
+    // A deleted review that is published again starts a new cycle (its old answers belong to the deleted one).
+    const why = !prev ? "published" : prev.status === "applied" || prev.deleted ? "published (new cycle)" : "Figma changed: earlier answers dropped";
+    next = { ...base, answers: {}, migrateBy: {}, neededBy: {}, deleted: null, status: "pending", version: (prev?.version ?? 0) + 1, createdAt: prev?.createdAt ?? at, updatedAt: at, usageHistory, audit: [...(prev?.audit ?? []), { at, by: "tool", action: why }] };
   }
   next.status = statusOf(next);
   return done(next, prev ? 200 : 201);
@@ -131,4 +132,17 @@ export function decide(doc, { answers, migrateBy = {}, neededBy: needed = {}, ve
 
 export function markApplied(doc, at) {
   return done({ ...doc, status: "applied", version: doc.version + 1, updatedAt: at, audit: [...doc.audit, { at, by: "tool", action: "applied" }] });
+}
+
+/**
+ * Deletes a review softly: it leaves the list and every route answers 404, but the document and its audit stay, so the
+ * history still shows it and who deleted it. Publishing the same component again starts a new cycle.
+ */
+export function remove(doc, { by, note } = {}, at) {
+  if (typeof by !== "string" || !by.trim() || by.length > 80) return fail(400, "who deletes it (a name, up to 80 characters) is required.");
+  if (note != null && typeof note !== "string") return fail(400, "note must be text.");
+  const text = (note ?? "").trim();
+  if (text.length > NOTE_MAX) return fail(400, `note must be at most ${NOTE_MAX} characters.`);
+  if (doc.deleted) return fail(404, "No such review.");
+  return done({ ...doc, deleted: { at, by }, updatedAt: at, audit: [...doc.audit, { at, by, action: "deleted", ...(text ? { note: text } : {}) }] });
 }
