@@ -64,6 +64,7 @@ const reviewSchema = new Schema({
   usage: { type: Schema.Types.Mixed, strict: false },
   usageHistory: { type: Schema.Types.Mixed, strict: false },
   migrateBy: { type: Schema.Types.Mixed, strict: false },
+  neededBy: { type: Schema.Types.Mixed, strict: false }, // component-change items: { itemId: "YYYY-MM-DD" }, set by a reviewer
 }, { ...opts, strict: false, minimize: false }); // minimize: false keeps empty answers {} (reviewLogic reads doc.answers[id])
 reviewSchema.index({ projectId: 1, slug: 1 }, { unique: true });
 

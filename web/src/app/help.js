@@ -10,6 +10,10 @@ export const CHOICES = [
   { value: "follow-figma", label: "Remove it, to match Figma", meaning: "The option disappears from the component. Screens that use it lose it and the developers update them." },
   { value: "keep-deprecated", label: "Keep it, but mark it as old", meaning: "Screens that use it keep working until a date (migrate by). New screens do not get it by default." },
   { value: "keep", label: "Keep it", meaning: "Nothing changes in the code. Figma does not have to match: the code can have props of its own. It is listed in the designer notes." },
+  // The answers of a component change (a developer changed a shared component in a component/<name> branch).
+  { value: "approve-figma", label: "Approved, add it to Figma", meaning: "A component change: the change is fine, and the designers add it to the Figma component." },
+  { value: "approve-code", label: "Approved, code only (Figma not needed now)", meaning: "A component change: the change is fine for the app. Figma does not need it now, so the designers keep their own priorities." },
+  { value: "needs-change", label: "Needs a change first", meaning: "A component change: the note says what to change. The developer fixes it in a component/<name>-fix branch and it is sent for review again." },
 ];
 
 export const GLOSSARY = [

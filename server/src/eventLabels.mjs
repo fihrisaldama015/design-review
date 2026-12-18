@@ -12,6 +12,10 @@ const CHOICES = {
   "follow-figma": "Remove it, to match Figma",
   "keep-deprecated": "Keep it, but mark it as old",
   keep: "Keep it",
+  // component-change items
+  "approve-figma": "Approved, add it to Figma",
+  "approve-code": "Approved, code only (Figma not needed now)",
+  "needs-change": "Needs a change first",
 };
 
 export const eventLabel = (action) => (typeof action === "string" ? (Object.hasOwn(EVENTS, action) ? EVENTS[action] : action) : "");
@@ -29,11 +33,14 @@ export function itemName(id) {
   return eq < 0 ? rest : `${rest.slice(0, eq)}="${rest.slice(eq + 1)}"`;
 }
 
-export function changeLines(changes, migrateBy) {
-  if (!changes || typeof changes !== "object") return [];
-  return Object.entries(changes).map(
+export function changeLines(changes, migrateBy, neededBy) {
+  const answers = changes && typeof changes === "object" ? Object.entries(changes) : [];
+  const lines = answers.map(
     ([id, choice]) => `${itemName(id)}: ${choiceLabel(choice)}${migrateBy?.[id] ? `, migrate by ${migrateBy[id]}` : ""}`,
   );
+  // A needed-by date can change on its own (the answer stays), so it gets its own line.
+  const dates = neededBy && typeof neededBy === "object" ? Object.entries(neededBy) : [];
+  return [...lines, ...dates.map(([id, date]) => `${itemName(id)}: ${date ? `needed by ${date}` : "needed-by date cleared"}`)];
 }
 
 // What kind of event an audit entry is, so the history can give each kind its own icon and weight.

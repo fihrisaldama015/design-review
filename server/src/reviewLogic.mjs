@@ -2,12 +2,18 @@
 // No imports, no I/O: every function takes the current document and an ISO time `at`, and returns
 //   { ok: true, status: 200|201, doc } | { ok: false, status: 400|409, error, current? }
 export const CHOICES = ["follow-figma", "keep-deprecated", "keep"];
+// A "component-change" item (a developer changed a shared component in a component/<name> branch) has answers of its own:
+// approve it and add it to Figma, approve it for the code only (Figma does not need it now), or ask for a change (the note says
+// what; the developer fixes it in component/<name>-fix). It has no migrate-by date, only an optional needed-by date.
+export const CHANGE_CHOICES = ["approve-figma", "approve-code", "needs-change"];
+export const choicesFor = (i) => (i?.kind === "component-change" ? CHANGE_CHOICES : CHOICES);
 export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // The items that need a reviewer's answer: a removal (code has it, Figma does not) and a "draft-changed" item (the look of a
 // component differs from its draft: from Figma, or from a request made by hand) and an "own-component" item (a shared component that has
-// no Figma counterpart: approve it for Figma, keep it as our own, or replace it). Everything else is a note or a safe addition.
-export const needsAnswer = (i) => String(i?.kind ?? "").startsWith("removed") || i?.kind === "draft-changed" || i?.kind === "own-component";
+// no Figma counterpart: approve it for Figma, keep it as our own, or replace it) and a "component-change" item (see CHANGE_CHOICES).
+// Everything else is a note or a safe addition.
+export const needsAnswer = (i) => String(i?.kind ?? "").startsWith("removed") || ["draft-changed", "own-component", "component-change"].includes(i?.kind);
 const askable = (d) => d.items.filter(needsAnswer);
 // "code-only": a prop only the code has and that is not about the look. No decision, listed in the designer notes.
 const codeOnly = (d) => d.items.filter((i) => i.kind === "code-only");
@@ -30,12 +36,17 @@ function deadline(d) {
   const dates = askable(d).filter((i) => d.answers?.[i.id] === "keep-deprecated").map((i) => d.migrateBy?.[i.id]).filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
   return dates[0] ?? null;
 }
+// The earliest needed-by date of the review's component changes (set by a reviewer, usually the product owner), else null.
+function neededBy(d) {
+  const dates = askable(d).map((i) => d.neededBy?.[i.id]).filter((x) => typeof x === "string" && DATE.test(x)).sort();
+  return dates[0] ?? null;
+}
 function usageCount(d) {
   const by = d.usage?.byItem;
   return by && typeof by === "object" ? askable(d).reduce((n, i) => n + (Number(by[i.id]?.count) || 0), 0) : null;
 }
 export const summary = (d) => ({ slug: slug(d.component), component: d.component, status: d.status, removals: askable(d).length, unanswered: unanswered(d).length, additions: d.items.length - askable(d).length - codeOnly(d).length, codeOnly: codeOnly(d).length, figmaNode: d.figmaNode, readAt: d.readAt, updatedAt: d.updatedAt, version: d.version,
-  jsxName: d.jsxName ?? null, answered: answeredIds(d).length, choices: [...new Set(answeredIds(d).map((id) => d.answers?.[id]))].sort(), lastDecision: lastDecision(d), deadline: deadline(d), usageCount: usageCount(d) });
+  jsxName: d.jsxName ?? null, answered: answeredIds(d).length, choices: [...new Set(answeredIds(d).map((id) => d.answers?.[id]))].sort(), lastDecision: lastDecision(d), deadline: deadline(d), neededBy: neededBy(d), usageCount: usageCount(d) });
 
 const fail = (status, error, extra = {}) => ({ ok: false, status, error, ...extra });
 const done = (doc, status = 200) => ({ ok: true, status, doc });
@@ -60,25 +71,33 @@ export function publish(prev, body, at) {
     next = { ...prev, ...base, usageHistory, updatedAt: at, audit: [...prev.audit, { at, by: "tool", action: "republished (same Figma state, answers kept)" }] };
   } else {
     const why = !prev ? "published" : prev.status === "applied" ? "published (new cycle)" : "Figma changed: earlier answers dropped";
-    next = { ...base, answers: {}, migrateBy: {}, status: "pending", version: (prev?.version ?? 0) + 1, createdAt: prev?.createdAt ?? at, updatedAt: at, usageHistory, audit: [...(prev?.audit ?? []), { at, by: "tool", action: why }] };
+    next = { ...base, answers: {}, migrateBy: {}, neededBy: {}, status: "pending", version: (prev?.version ?? 0) + 1, createdAt: prev?.createdAt ?? at, updatedAt: at, usageHistory, audit: [...(prev?.audit ?? []), { at, by: "tool", action: why }] };
   }
   next.status = statusOf(next);
   return done(next, prev ? 200 : 201);
 }
 
-export function decide(doc, { answers, migrateBy = {}, version, by, note } = {}, at) {
+export function decide(doc, { answers, migrateBy = {}, neededBy: needed = {}, version, by, note } = {}, at) {
   if (typeof by !== "string" || !by.trim() || by.length > 80) return fail(400, "reviewer (a name, up to 80 characters) is required.");
   if (!answers || typeof answers !== "object") return fail(400, "answers must be an object { itemId: choice }.");
+  if (needed == null || typeof needed !== "object") return fail(400, "neededBy must be an object { itemId: date }.");
   if (note != null && typeof note !== "string") return fail(400, "note must be text.");
   const text = (note ?? "").trim();
   if (text.length > NOTE_MAX) return fail(400, `note must be at most ${NOTE_MAX} characters.`);
   if (doc.status === "applied") return fail(409, "This review was already applied.", { current: doc });
   if (version !== doc.version) return fail(409, "Someone else changed this review. Reload and check before saving.", { current: doc });
-  const valid = new Set(askable(doc).map((i) => i.id));
+  const valid = new Map(askable(doc).map((i) => [i.id, i]));
   for (const [id, choice] of Object.entries(answers)) {
-    if (!valid.has(id)) return fail(400, `Unknown item "${id}": only removals and draft changes need an answer.`);
-    if (choice !== null && !CHOICES.includes(choice)) return fail(400, `Choice for "${id}" must be one of ${CHOICES.join(", ")}.`);
+    if (!valid.has(id)) return fail(400, `Unknown item "${id}": this item does not need an answer.`);
+    const allowed = choicesFor(valid.get(id));
+    if (choice !== null && !allowed.includes(choice)) return fail(400, `Choice for "${id}" must be one of ${allowed.join(", ")}.`);
     if (choice === "keep-deprecated" && !DATE.test(String(migrateBy?.[id] ?? ""))) return fail(400, `Choose a migrate-by date for "${id}".`);
+    // A note only when the answer becomes needs-change: saving the same answers again (the page sends them all) needs none.
+    if (choice === "needs-change" && doc.answers?.[id] !== "needs-change" && !text) return fail(400, `Write in the note what needs to change for "${id}".`);
+  }
+  for (const [id, date] of Object.entries(needed)) {
+    if (valid.get(id)?.kind !== "component-change") return fail(400, `Only a component change has a needed-by date ("${id}").`);
+    if (date !== null && !DATE.test(String(date))) return fail(400, `The needed-by date for "${id}" must be YYYY-MM-DD.`);
   }
   const merged = { ...doc.answers };
   const dates = { ...(doc.migrateBy ?? {}) };
@@ -94,8 +113,18 @@ export function decide(doc, { answers, migrateBy = {}, version, by, note } = {},
       if (choice === "keep-deprecated") dates[id] = migrateBy[id]; else delete dates[id];
     }
   }
-  if (!Object.keys(changes).length) return done(doc);
-  const next = { ...doc, answers: merged, migrateBy: dates, version: doc.version + 1, updatedAt: at, audit: [...doc.audit, { at, by: by.trim(), action: "decided", changes, ...(text ? { note: text } : {}), ...(Object.keys(changedDates).length ? { migrateBy: changedDates } : {}) }] };
+  const neededDates = { ...(doc.neededBy ?? {}) };
+  const changedNeeded = {};
+  for (const [id, date] of Object.entries(needed)) {
+    if (date === null) {
+      if (neededDates[id]) { delete neededDates[id]; changedNeeded[id] = null; }
+    } else if (neededDates[id] !== date) {
+      neededDates[id] = date;
+      changedNeeded[id] = date;
+    }
+  }
+  if (!Object.keys(changes).length && !Object.keys(changedNeeded).length) return done(doc);
+  const next = { ...doc, answers: merged, migrateBy: dates, neededBy: neededDates, version: doc.version + 1, updatedAt: at, audit: [...doc.audit, { at, by: by.trim(), action: "decided", changes, ...(text ? { note: text } : {}), ...(Object.keys(changedDates).length ? { migrateBy: changedDates } : {}), ...(Object.keys(changedNeeded).length ? { neededBy: changedNeeded } : {}) }] };
   next.status = statusOf(next);
   return done(next);
 }
